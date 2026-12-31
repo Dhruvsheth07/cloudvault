@@ -1,14 +1,9 @@
 ﻿import { useState, useEffect } from 'react'
-import { Cloud, CloudUpload, ShieldCheck, ArrowRight, LogOut, Image, FileText, CheckCircle2, LockKeyhole } from 'lucide-react'
-import { ready, loginFailed, access, enter, leave } from './auth'
+import { Cloud, CloudUpload, ShieldCheck, LogOut, CheckCircle2, LockKeyhole } from 'lucide-react'
+import { ready, restore, leave } from './auth'
 import { types, validate, upload, UploadError, SessionError } from './upload'
 
-function Folder() {
-  return <div className="folder" aria-hidden="true">
-    <Image className="photo"/><FileText className="paper"/>
-    <div><CloudUpload size={46} strokeWidth={1.7}/></div>
-  </div>
-}
+import AuthPanel from './AuthPanel'
 
 export default function App() {
   const [state, set] = useState(ready ? 'loading' : 'guest')
@@ -20,23 +15,21 @@ export default function App() {
   const guest = state === 'guest'
 
   useEffect(() => {
-    if (ready) access().then(token => {
+    if (ready) restore().then(token => {
       set(token ? 'private' : 'guest')
-      if (loginFailed()) tell('Sign-in failed. Please try again.')
     })
   }, [])
 
-  async function authenticate() {
-    if (!ready) return tell('Add the four AWS values in .env.local and restart Vite to enable sign-in.')
+  async function logout() {
     set('loading')
     tell('')
     select(null)
     try {
-      if (guest) await enter()
-      else { await leave(); set('guest') }
+      await leave()
+      set('guest')
     } catch {
-      set(guest ? 'guest' : 'private')
-      tell(guest ? 'Unable to start sign-in.' : 'Sign-out failed. Try again.')
+      set('private')
+      tell('Sign-out failed. Try again.')
     }
   }
 
@@ -68,17 +61,11 @@ export default function App() {
   return <div className="min-h-dvh flex flex-col">
     <header className="flex justify-between items-center px-[6%] py-6">
       <div className="flex gap-2 items-center font-bold text-xl tracking-tight"><Cloud className="logo"/>CloudVault</div>
-      {!guest && state !== 'loading' && <button disabled={busy} onClick={authenticate}><LogOut size={17}/>Sign out</button>}
+      {!guest && state !== 'loading' && <button disabled={busy} onClick={logout}><LogOut size={17}/>Sign out</button>}
     </header>
     <main className="flex-1 grid place-items-center px-5 py-8">
       <section className="text-center w-full max-w-xl">
-        {state === 'loading' ? <p role="status">Checking your session…</p> : guest ? <>
-          <Folder/>
-          <h1>Your private<br/><span>cloud space.</span></h1>
-          <p className="my-6">Sign in to securely upload your documents and photos.</p>
-          <button className="primary mx-auto" onClick={authenticate}>Sign in with Cognito <ArrowRight size={19}/></button>
-        </> : <>
-          <h1 className="text-4xl">Upload a file</h1>
+        {state === 'loading' ? <p role="status">Checking your session…</p> : guest ? <AuthPanel onSuccess={() => {tell(''); set('private')}} onChange={() => tell('')}/> : <><h1 className="text-4xl">Upload a file</h1>
           <p className="mt-3 mb-7">Add one file to your private vault.</p>
           <div className={'drop ' + (drag ? 'active' : '')}
             onDragOver={e => {e.preventDefault(); hover(!busy)}}
@@ -107,4 +94,5 @@ export default function App() {
     </footer>
   </div>
 }
+
 

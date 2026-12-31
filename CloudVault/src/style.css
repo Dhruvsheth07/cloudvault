@@ -15,9 +15,10 @@ button,.primary { cursor:pointer; display:flex; align-items:center; gap:10px; fo
 button:disabled { opacity:.5 }
 .drop { border:2px dashed #aba9ef; background:#ffffffc9; border-radius:26px; padding:44px 12px }
 .active { background:#dedbff; border-color:#5846eb }
-.folder { position:relative; margin:40px auto 38px; width:158px; height:106px; border-radius:16px; background:#4931ca; transform:rotate(-6deg); box-shadow:0 24px 32px #4931ca33 }
-.folder:before { content:""; position:absolute; left:0; top:-12px; width:70px; height:32px; background:#4931ca; border-radius:14px }
-.folder>svg { position:absolute; width:80px; height:94px; padding:13px; border:5px solid white; border-radius:12px; box-shadow:0 4px 18px #21277625 }
-.photo { background:#addefe; left:13px; top:-37px; color:#2474c6; transform:rotate(-10deg) }
-.paper { background:white; right:8px; top:-31px; color:#9584fd; transform:rotate(19deg) }
-.folder div { position:absolute; inset:14px -6px 0 6px; border-radius:15px; transform:skew(-7deg); background:linear-gradient(155deg,#a496ff,#6352fa 65%,#4931ca); box-shadow:inset 0 2px 2px #ffffff88; display:grid; place-items:center; color:white }
+.auth-card { max-width:430px; margin:auto; background:#ffffffed; border-radius:26px; padding:clamp(22px,5vw,40px); box-shadow:0 18px 60px #34328012 }
+.auth-card h1 { font-size:2.1rem; margin-bottom:12px; letter-spacing:-.045em }
+.auth-card form { margin-top:26px; font-size:.91rem }
+.auth-card label { font-weight:600 }
+.auth-card input,.auth-card select { display:block; width:100%; margin-top:6px; border:1px solid #cdd2e4; padding:12px; border-radius:12px; font-weight:400 }
+.auth-card :focus-visible { outline:3px solid #9c98ff; outline-offset:2px }
+.auth-card button:not(.primary):hover { text-decoration:underline }

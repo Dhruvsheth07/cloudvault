@@ -17,7 +17,7 @@ async function request(file, refresh) {
     return await fetch(api + '/upload-url', {
       method:'POST', redirect:'error', credentials:'omit', cache:'no-store',
       headers:{Authorization:'Bearer ' + token, 'Content-Type':'application/json'},
-      body:JSON.stringify({contentType:file.type, size:file.size})
+      body:JSON.stringify({fileName:file.name, contentType:file.type, size:file.size})
     })
   } catch { throw new UploadError(network) }
 }
@@ -28,7 +28,7 @@ export async function upload(file, progress) {
   let response = await request(file, false)
   if (response.status === 401) response = await request(file, true)
   if (response.status === 401) throw new SessionError()
-  if (response.status === 403) throw new UploadError('Access denied. Check the openid scope or sign in again.')
+  if (response.status === 403) throw new UploadError('Access denied. Check the upload scope in API Gateway and Lambda.')
   if (!response.ok) throw new UploadError('Could not prepare the upload. Try again.')
   const {uploadUrl, headers} = (await response.json().catch(() => null)) || {}
   const signed = new Headers(headers)
@@ -50,4 +50,5 @@ export async function upload(file, progress) {
     xhr.send(file)
   })
 }
+
 
