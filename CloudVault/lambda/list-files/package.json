@@ -1,0 +1,1 @@
+{"name":"cloudvault-list-files","private":true,"type":"module","dependencies":{"@aws-sdk/client-dynamodb":"^3.1200.0"}}

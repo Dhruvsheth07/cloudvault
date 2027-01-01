@@ -20,14 +20,16 @@ vi.hoisted(()=>{
   vi.stubEnv('VITE_API_BASE_URL','https://example.invalid')
 })
 const file = new File(['hello'],'hello.txt',{type:'text/plain'})
-let requests
+let requests, list, post
 beforeEach(()=>{
   requests=[]
   fetchAuthSession.mockResolvedValue({tokens:{accessToken:'mock-access',idToken:'wrong'}})
-  vi.stubGlobal('fetch',vi.fn(async()=>Response.json({
+  list=vi.fn(async()=>Response.json({files:[],nextCursor:null}))
+  post=vi.fn(async path => path.endsWith('/complete') ? Response.json({fileId:'id',status:'READY'}) : Response.json({
     fileId:'id',key:'key',uploadUrl:'https://storage.invalid/'+requests.length,
     headers:{'Content-Type':file.type,'If-None-Match':'*',Authorization:'wrong'}
-  })))
+  }))
+  vi.stubGlobal('fetch',vi.fn((path,options)=>options.method==='GET'?list(path,options):post(path,options)))
   vi.stubGlobal('XMLHttpRequest',class {
     upload={}
     headers={}
@@ -56,10 +58,10 @@ it('keeps guests out',async()=>{
   expect(fetch).not.toHaveBeenCalled()
 })
 it('renews once and exits after repeated 401',async()=>{
-  fetch.mockResolvedValue({status:401})
+  post.mockResolvedValue({status:401})
   await start()
   await screen.findByText(/session expired/)
-  expect(fetchAuthSession).toHaveBeenLastCalledWith({forceRefresh:true})
+  expect(fetchAuthSession).toHaveBeenCalledWith({forceRefresh:true})
   expect(requests).toHaveLength(0)
 })
 it('uses only access token for POST and waits for PUT confirmation',async()=>{
@@ -81,11 +83,11 @@ it('uses only access token for POST and waits for PUT confirmation',async()=>{
 })
 it('preserves Unicode filenames and stops before S3 if metadata creation fails',async()=>{
   const item = new File(['abc'],'Résumé 2026.pdf',{type:'application/pdf'})
-  fetch.mockResolvedValueOnce(Response.json({error:'Metadata unavailable'},{status:503}))
+  post.mockResolvedValueOnce(Response.json({error:'Metadata unavailable'},{status:503}))
   render(<App/>)
   fireEvent.change(await screen.findByLabelText('Choose file'),{target:{files:[item]}})
   await screen.findByText(/Could not prepare/)
-  expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({
+  expect(JSON.parse(post.mock.calls[0][1].body)).toEqual({
     fileName:item.name, contentType:item.type, size:item.size
   })
   expect(requests).toHaveLength(0)
@@ -198,8 +200,159 @@ it('keeps access in memory and refreshes after reload',async()=>{
   expect(sessionStorage.length).toBe(0)
 })
 it('stops before PUT on scope denial',async()=>{
-  fetch.mockResolvedValue({status:403})
+  post.mockResolvedValue({status:403})
   await start()
   await screen.findByText(/API Gateway and Lambda/)
   expect(requests).toHaveLength(0)
+})
+
+it.each([503,200])('retries only confirmation after HTTP %i without READY',async status=>{
+  await start()
+  await vi.waitFor(()=>expect(requests.length).toBe(1))
+  post.mockResolvedValueOnce(Response.json({status:'PENDING',fileId:'id'},{status}))
+  requests[0].status=200
+  requests[0].onload()
+  await screen.findByText('Retry confirmation')
+  expect(screen.queryByText(/Upload complete/)).toBeNull()
+  click('Retry confirmation')
+  await screen.findByText(/Upload complete/)
+  expect(requests).toHaveLength(1)
+  expect(post).toHaveBeenCalledTimes(3)
+  for(const [path,options] of post.mock.calls.slice(1)){
+    expect(path).toBe('https://example.invalid/files/id/complete')
+    expect(options.method).toBe('POST')
+    expect(options.headers.Authorization).toBe('Bearer mock-access')
+    expect(options.body).toBeUndefined()
+  }
+})
+it('refreshes a rejected confirmation without repeating PUT',async()=>{
+  await start()
+  await vi.waitFor(()=>expect(requests.length).toBe(1))
+  post.mockResolvedValueOnce({status:401})
+  requests[0].status=204
+  requests[0].onload()
+  await screen.findByText(/Upload complete/)
+  expect(fetchAuthSession).toHaveBeenCalledWith({forceRefresh:true})
+  expect(requests).toHaveLength(1)
+})
+
+const page=(names=[],nextCursor=null)=>Response.json({nextCursor,files:names.map(name=>({
+  fileId:name,fileName:name,size:2048,contentType:'text/plain',
+  createdAt:'2026-01-01T01:00:00Z',completedAt:'2026-01-02T01:00:00Z'
+}))})
+it('lists with access only, continues an empty page, appends and retries errors',async()=>{
+  list.mockResolvedValueOnce(page([],'first')).mockResolvedValueOnce(page(['first.txt'],'second'))
+    .mockResolvedValueOnce({status:503}).mockResolvedValueOnce(page(['second.txt']))
+  render(<App/>)
+  await screen.findByText('Load more')
+  expect(list).toHaveBeenCalledWith('https://example.invalid/files',expect.objectContaining({
+    method:'GET',headers:{Authorization:'Bearer mock-access'},credentials:'omit'
+  }))
+  click('Load more')
+  await screen.findByText('first.txt')
+  expect(list.mock.calls[1][0]).toBe('https://example.invalid/files?cursor=first')
+  click('Load more')
+  await screen.findByText('Retry loading files')
+  click('Retry loading files')
+  await screen.findByText('second.txt')
+  expect(screen.getByText('first.txt')).toBeTruthy()
+  expect(screen.queryByText('Load more')).toBeNull()
+  expect(list.mock.calls[3][0]).toBe('https://example.invalid/files?cursor=second')
+})
+it('refreshes only after confirmation and ignores an older response',async()=>{
+  let finish
+  list.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+    .mockResolvedValueOnce(page(['current.txt']))
+  await start()
+  await vi.waitFor(()=>expect(requests).toHaveLength(1))
+  expect(screen.getByText('Loading files…')).toBeTruthy()
+  expect(list).toHaveBeenCalledOnce()
+  requests[0].status=200
+  requests[0].onload()
+  await screen.findByText('current.txt')
+  expect(list.mock.calls[0][1].signal.aborted).toBe(true)
+  finish(page(['old.txt']))
+  await screen.findByText('Upload complete · 100%')
+  expect(screen.queryByText('old.txt')).toBeNull()
+})
+it('clears files on logout and reloads an empty account after sign-in',async()=>{
+  list.mockResolvedValueOnce(page(['private.txt']))
+  render(<App/>)
+  await screen.findByText('private.txt')
+  click('Sign out')
+  await screen.findByText('Welcome back')
+  expect(screen.queryByText('private.txt')).toBeNull()
+  auth.signIn.mockResolvedValueOnce(done)
+  fill('Email address','other@example.invalid')
+  fill('Password','example')
+  click('Sign in')
+  await screen.findByText(/No files yet/)
+  expect(screen.queryByText('private.txt')).toBeNull()
+  expect(list).toHaveBeenCalledTimes(2)
+})
+const downloadUrl='https://cloudvault-media-v1.s3.ap-south-1.amazonaws.com/users/mock/document'
+it('refreshes the download request and hands the response directly to the browser',async()=>{
+  const navigate=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{})
+  try {
+    list.mockResolvedValueOnce(page(['notes.txt']))
+      .mockResolvedValueOnce({status:401})
+      .mockResolvedValueOnce(Response.json({downloadUrl,expiresIn:120}))
+    render(<App/>)
+    await screen.findByText('notes.txt')
+    click('Download notes.txt')
+    await vi.waitFor(()=>expect(navigate).toHaveBeenCalledOnce())
+    expect(fetchAuthSession).toHaveBeenCalledWith({forceRefresh:true})
+    expect(fetch).toHaveBeenCalledTimes(3)
+    for(const [path,options] of fetch.mock.calls.slice(1)){
+      expect(path).toBe('https://example.invalid/files/notes.txt/download')
+      expect(options).toMatchObject({method:'GET',credentials:'omit',cache:'no-store',
+        headers:{Authorization:'Bearer mock-access'}})
+    }
+    const link=navigate.mock.contexts[0]
+    expect(link.href).toBe(downloadUrl)
+    expect(link.referrerPolicy).toBe('no-referrer')
+    expect(link.hasAttribute('download')).toBe(true)
+    expect(document.querySelector('a[href]')).toBeNull()
+    expect(JSON.stringify(sessionStorage)).not.toContain(downloadUrl)
+    expect(JSON.stringify(localStorage)).not.toContain(downloadUrl)
+  } finally {navigate.mockRestore()}
+})
+it('keeps loading and retry state local to one row and rejects foreign links',async()=>{
+  let resolve
+  const navigate=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{})
+  try {
+    list.mockResolvedValueOnce(page(['one.txt','two.txt']))
+      .mockImplementationOnce(()=>new Promise(done=>{resolve=done}))
+      .mockResolvedValueOnce(Response.json({downloadUrl:'https://other.invalid/file'}))
+    render(<App/>)
+    await screen.findByText('one.txt')
+    click('Download one.txt')
+    await vi.waitFor(()=>expect(resolve).toBeDefined())
+    expect(screen.getByRole('button',{name:'Preparing… one.txt'}).disabled).toBe(true)
+    expect(screen.getByRole('button',{name:'Download two.txt'}).disabled).toBe(false)
+    resolve({status:404})
+    await screen.findByText('Link unavailable.')
+    click('Retry download one.txt')
+    await screen.findByText('Link unavailable.')
+    expect(navigate).not.toHaveBeenCalled()
+    expect(list).toHaveBeenCalledTimes(3)
+  } finally {navigate.mockRestore()}
+})
+it('cancels an outstanding download on logout',async()=>{
+  let resolve
+  const navigate=vi.spyOn(HTMLAnchorElement.prototype,'click').mockImplementation(()=>{})
+  try {
+    list.mockResolvedValueOnce(page(['private.txt']))
+      .mockImplementationOnce(()=>new Promise(done=>{resolve=done}))
+    render(<App/>)
+    await screen.findByText('private.txt')
+    click('Download private.txt')
+    await vi.waitFor(()=>expect(resolve).toBeDefined())
+    click('Sign out')
+    await screen.findByText('Welcome back')
+    expect(list.mock.calls[1][1].signal.aborted).toBe(true)
+    resolve(Response.json({downloadUrl,expiresIn:120}))
+    await new Promise(done=>setTimeout(done,0))
+    expect(navigate).not.toHaveBeenCalled()
+  } finally {navigate.mockRestore()}
 })

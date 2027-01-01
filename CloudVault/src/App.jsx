@@ -1,8 +1,9 @@
 ﻿import { useState, useEffect } from 'react'
 import { Cloud, CloudUpload, ShieldCheck, LogOut, CheckCircle2, LockKeyhole } from 'lucide-react'
 import { ready, restore, leave } from './auth'
-import { types, validate, upload, UploadError, SessionError } from './upload'
+import { types, validate, upload, completeUpload, UploadError, SessionError } from './upload'
 
+import MyFiles from './MyFiles'
 import AuthPanel from './AuthPanel'
 
 export default function App() {
@@ -11,7 +12,9 @@ export default function App() {
   const [file, select] = useState(null)
   const [percent, update] = useState(0)
   const [drag, hover] = useState(false)
-  const busy = state === 'sending'
+  const [revision, refreshFiles] = useState(0)
+  const [pending, setPending] = useState(null)
+  const busy = state === 'sending' || state === 'confirming'
   const guest = state === 'guest'
 
   useEffect(() => {
@@ -21,6 +24,7 @@ export default function App() {
   }, [])
 
   async function logout() {
+    setPending(null)
     set('loading')
     tell('')
     select(null)
@@ -33,19 +37,43 @@ export default function App() {
     }
   }
 
+  async function confirm(fileId) {
+    setPending(fileId)
+    set('confirming')
+    tell('')
+    try {
+      await completeUpload(fileId)
+      setPending(null)
+      refreshFiles(value => value + 1)
+      update(100)
+      set('done')
+    } catch (e) {
+      if (e instanceof SessionError) {
+        select(null)
+        tell('Sign in again to retry confirmation.')
+        set('guest')
+      } else {
+        tell(e instanceof UploadError ? e.message : 'Confirmation failed. Please retry.')
+        set('unconfirmed')
+      }
+    }
+  }
+
   async function send(files) {
     if (busy || !files.length) return
     const item = files[0]
     const error = files.length > 1 ? 'Choose one file at a time.' : validate(item)
     tell(error || '')
+    if (error && pending) return
     select(error ? null : item)
     if (error) return set('private')
+    setPending(null)
     update(0)
     set('sending')
     try {
-      await upload(item, update)
-      update(100)
-      set('done')
+      const fileId = await upload(item, update)
+      select({name:item.name})
+      await confirm(fileId)
     } catch (e) {
       if (e instanceof SessionError) {
         select(null)
@@ -65,7 +93,11 @@ export default function App() {
     </header>
     <main className="flex-1 grid place-items-center px-5 py-8">
       <section className="text-center w-full max-w-xl">
-        {state === 'loading' ? <p role="status">Checking your session…</p> : guest ? <AuthPanel onSuccess={() => {tell(''); set('private')}} onChange={() => tell('')}/> : <><h1 className="text-4xl">Upload a file</h1>
+        {state === 'loading' ? <p role="status">Checking your session…</p> : guest ? <AuthPanel onSuccess={() => {
+          tell('')
+          if (pending) select({name:'Previous upload'})
+          set(pending ? 'unconfirmed' : 'private')
+        }} onChange={() => tell('')}/> : <><h1 className="text-4xl">Upload a file</h1>
           <p className="mt-3 mb-7">Add one file to your private vault.</p>
           <div className={'drop ' + (drag ? 'active' : '')}
             onDragOver={e => {e.preventDefault(); hover(!busy)}}
@@ -81,12 +113,15 @@ export default function App() {
           </div>
           {file && <div role="status" className="bg-white rounded-2xl mt-4 p-5 text-left">
             <strong className="block break-all">{file.name}</strong>
-            {busy && <><progress className="w-full accent-indigo-600" value={percent} max="100"/><p>Uploading · {percent}%</p></>}
+            {state === 'sending' && <><progress className="w-full accent-indigo-600" value={percent} max="100"/><p>Uploading · {percent}%</p></>}
+            {state === 'confirming' && <p>Confirming upload…</p>}
+            {state === 'unconfirmed' && <button onClick={() => confirm(pending)}>Retry confirmation</button>}
             {state === 'done' && <div className="flex gap-2 text-emerald-700"><CheckCircle2/>Upload complete · 100%</div>}
             {state === 'retry' && <button onClick={() => send([file])}>Retry upload</button>}
           </div>}
         </>}
         {message && <div role="alert" className="mt-5 text-rose-700">{message}</div>}
+        {!guest && state !== 'loading' && <MyFiles key={revision}/>}
       </section>
     </main>
     <footer className="flex justify-center items-center gap-2 text-sm py-7 text-slate-500">
@@ -94,5 +129,7 @@ export default function App() {
     </footer>
   </div>
 }
+
+
 
 
