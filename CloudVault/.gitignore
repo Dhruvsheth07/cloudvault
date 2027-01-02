@@ -5,3 +5,6 @@ dist/
 complete-upload.zip
 download-file.zip
 list-files.zip
+delete-file.zip
+upload-worker.zip
+upload-notifier.zip

@@ -1,5 +1,6 @@
 ﻿import { useEffect, useRef, useState } from 'react'
 import { Download, FileText, FileImage, FolderOpen } from 'lucide-react'
+import DeleteButton from './DeleteButton'
 import { access, api } from './auth'
 
 async function getJson(path, signal, refresh = false) {
@@ -76,6 +77,12 @@ export default function MyFiles() {
   const [state, setState] = useState('loading')
   const active = useRef(null)
 
+  function refreshAfterDelete(fileId) {
+    setFiles(previous => previous.filter(file => file.fileId !== fileId))
+    setCursor(null)
+    load(null)
+  }
+
   async function load(after) {
     active.current?.abort()
     const controller = new AbortController()
@@ -114,6 +121,7 @@ export default function MyFiles() {
             </time>
           </div>
           <DownloadButton file={file}/>
+          <DeleteButton file={file} onDeleted={refreshAfterDelete}/>
         </li>
       })}
     </ul>
@@ -126,3 +134,4 @@ export default function MyFiles() {
     {state === 'loaded' && cursor && <button className="mt-3" onClick={() => load(cursor)}>Load more</button>}
   </section>
 }
+

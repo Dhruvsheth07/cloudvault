@@ -20,7 +20,7 @@ vi.hoisted(()=>{
   vi.stubEnv('VITE_API_BASE_URL','https://example.invalid')
 })
 const file = new File(['hello'],'hello.txt',{type:'text/plain'})
-let requests, list, post
+let requests, list, post, remove
 beforeEach(()=>{
   requests=[]
   fetchAuthSession.mockResolvedValue({tokens:{accessToken:'mock-access',idToken:'wrong'}})
@@ -29,7 +29,11 @@ beforeEach(()=>{
     fileId:'id',key:'key',uploadUrl:'https://storage.invalid/'+requests.length,
     headers:{'Content-Type':file.type,'If-None-Match':'*',Authorization:'wrong'}
   }))
-  vi.stubGlobal('fetch',vi.fn((path,options)=>options.method==='GET'?list(path,options):post(path,options)))
+  remove=vi.fn()
+  vi.stubGlobal('fetch',vi.fn((path,options)=>{
+    if(options.method==='DELETE') return remove(path,options)
+    return options.method==='GET'?list(path,options):post(path,options)
+  }))
   vi.stubGlobal('XMLHttpRequest',class {
     upload={}
     headers={}
@@ -355,4 +359,57 @@ it('cancels an outstanding download on logout',async()=>{
     await new Promise(done=>setTimeout(done,0))
     expect(navigate).not.toHaveBeenCalled()
   } finally {navigate.mockRestore()}
+})
+
+// jsdom lacks the native modal methods. Exercise the real dialog controls.
+async function deletionScreen(){
+  list.mockResolvedValueOnce(page(['notes.txt','other.txt']))
+  render(<App/>)
+  await screen.findByText('notes.txt')
+  for(const dialog of document.querySelectorAll('dialog')){
+    dialog.showModal=()=>{dialog.open=true}
+    dialog.close=()=>{dialog.open=false}
+  }
+}
+it('requires confirmation, permits cancel, blocks duplicate clicks and refreshes after success',async()=>{
+  let finish
+  remove.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve}))
+  await deletionScreen()
+  click('Delete notes.txt')
+  expect(screen.getByRole('dialog').textContent).toContain('notes.txt')
+  click('Cancel')
+  expect(remove).not.toHaveBeenCalled()
+  click('Delete notes.txt')
+  const confirm=screen.getByRole('button',{name:'Delete file'})
+  fireEvent.click(confirm)
+  fireEvent.click(confirm)
+  await vi.waitFor(()=>expect(remove).toHaveBeenCalledOnce())
+  expect(remove).toHaveBeenCalledWith('https://example.invalid/files/notes.txt',expect.objectContaining({
+    method:'DELETE',credentials:'omit',headers:{Authorization:'Bearer mock-access'}
+  }))
+  expect(screen.getByRole('button',{name:'Deleting… notes.txt'}).disabled).toBe(true)
+  expect(screen.getByRole('button',{name:'Delete other.txt'}).disabled).toBe(false)
+  expect(list).toHaveBeenCalledOnce()
+  finish(Response.json({deleted:true,fileId:'notes.txt'}))
+  await screen.findByText(/No files yet/)
+  expect(list).toHaveBeenCalledTimes(2)
+  expect(screen.queryByText('notes.txt')).toBeNull()
+})
+it('retains the row and requires renewed confirmation after expiry and cleanup errors',async()=>{
+  await deletionScreen()
+  remove.mockResolvedValueOnce(Response.json({retryAfterSeconds:32},{status:409}))
+    .mockResolvedValueOnce(Response.json({code:'CLEANUP_PENDING'},{status:503}))
+    .mockResolvedValueOnce(Response.json({deleted:true,fileId:'notes.txt'}))
+  click('Delete notes.txt')
+  click('Delete file')
+  await screen.findByText(/Retry in 32 seconds/)
+  click('Retry delete notes.txt')
+  expect(remove).toHaveBeenCalledOnce()
+  click('Delete file')
+  await screen.findByText(/Retry to remove the file record/)
+  expect(list).toHaveBeenCalledOnce()
+  click('Retry delete notes.txt')
+  click('Delete file')
+  await screen.findByText(/No files yet/)
+  expect(remove).toHaveBeenCalledTimes(3)
 })

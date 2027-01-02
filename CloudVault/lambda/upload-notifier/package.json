@@ -1,0 +1,1 @@
+{"name":"cloudvault-upload-notifier","private":true,"type":"module","dependencies":{"@aws-sdk/client-sns":"^3.1200.0"}}
